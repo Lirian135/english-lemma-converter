@@ -10,7 +10,7 @@ def main() -> None:
     parser.add_argument(
         "--spellcheck",
         action="store_true",
-        help="Enable optional single-word spelling correction.",
+        help="Enable optional word-level spelling correction.",
     )
     parser.add_argument(
         "--max-edit-distance",

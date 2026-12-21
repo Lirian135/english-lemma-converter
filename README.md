@@ -2,7 +2,9 @@
 
 Converts English words and sentences to lemmas followed by grammatical tags.
 Sentence analysis uses spaCy; LemmInflect provides a lemmatization fallback.
-Optional SymSpell correction applies only to a single lowercase word.
+Optional SymSpell correction applies to lowercase words with a clear suggestion,
+including words in sentences. Capitalized words are skipped to avoid changing
+proper names.
 
 ## Installation
 

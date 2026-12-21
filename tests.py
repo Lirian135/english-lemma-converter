@@ -59,7 +59,14 @@ class ConverterTests(unittest.TestCase):
         self.assertEqual(debug[0].corrected, "quick")
         self.assertEqual(converter.convert("quick"), "quick")
         self.assertEqual(converter.convert("Alice"), "Alice")
-        self.assertNotIn("quick", converter.convert("quikc cats"))
+        self.assertEqual(converter.convert("quikc cats"), "quick cat <PL>")
+
+    def test_spellchecks_clear_typos_inside_sentences(self) -> None:
+        converter = EnglishConverter(spellcheck=True)
+        output, debug = converter.convert_with_debug("The quikc fox.")
+        self.assertEqual(output, "The quick fox.")
+        typo = next(item for item in debug if item.original == "quikc")
+        self.assertEqual(typo.corrected, "quick")
 
     def test_empty_input(self) -> None:
         self.assertEqual(self.converter.convert(""), "")

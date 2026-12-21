@@ -89,19 +89,26 @@ class EnglishConverter:
     def _is_proper_name(self, token: Any) -> bool:
         return token.pos_ == "PROPN" or bool(token.ent_type_)
 
-    def _convert_doc(self, doc: Any) -> tuple[str, list[WordDebug]]:
+    def _convert_doc(
+        self, doc: Any, original_words: list[str] | None = None
+    ) -> tuple[str, list[WordDebug]]:
         pieces: list[str] = []
         debug: list[WordDebug] = []
+        word_index = 0
         for token in doc:
             original = token.text
-            corrected = original
+            corrected = token.text
+            if token.is_alpha and original_words is not None:
+                original = original_words[word_index]
+            if token.is_alpha:
+                word_index += 1
             if not token.is_alpha or self._is_proper_name(token):
                 rendered = original
                 lemma = original
                 tags: list[str] = []
             else:
                 token_lemma = self._lemma(token, corrected)
-                lemma = self._preserve_case(original, token_lemma)
+                lemma = self._preserve_case(corrected, token_lemma)
                 tags = self._tags_for(token)
                 rendered = self._formatted(lemma, tags)
 
@@ -176,6 +183,22 @@ class EnglishConverter:
 
         return display_lemma, tags, " | ".join(interpretations)
 
+    def _spellcheck_text(self, text: str, doc: Any) -> tuple[str, list[str]]:
+        pieces: list[str] = []
+        original_words: list[str] = []
+        cursor = 0
+        for token in doc:
+            pieces.append(text[cursor : token.idx])
+            corrected = token.text
+            if token.is_alpha:
+                original_words.append(token.text)
+                if not self._is_proper_name(token):
+                    corrected = self.spellchecker.correct(token.text)
+            pieces.append(corrected)
+            cursor = token.idx + len(token.text)
+        pieces.append(text[cursor:])
+        return "".join(pieces), original_words
+
     def convert_with_debug(self, text: str) -> tuple[str, list[WordDebug]]:
         if not isinstance(text, str):
             raise TypeError("text must be a string")
@@ -183,22 +206,19 @@ class EnglishConverter:
             return "", []
 
         doc = self.nlp(text)
-        tokens = [token for token in doc if not token.is_space]
-        original_word = tokens[0].text if len(tokens) == 1 else ""
-        corrected_word = original_word
-        if (
-            len(tokens) == 1
-            and tokens[0].is_alpha
-            and self.spellchecker
-            and not self._is_proper_name(tokens[0])
-        ):
-            corrected_word = self.spellchecker.correct(original_word)
-            if corrected_word != original_word:
-                doc = self.nlp(corrected_word)
-                tokens = [token for token in doc if not token.is_space]
+        original_words = None
+        if self.spellchecker:
+            corrected_text, original_words = self._spellcheck_text(text, doc)
+            if corrected_text != text:
+                doc = self.nlp(corrected_text)
 
-        converted, debug = self._convert_doc(doc)
+        tokens = [token for token in doc if not token.is_space]
+        converted, debug = self._convert_doc(doc, original_words)
         if len(tokens) == 1 and tokens[0].is_alpha:
+            original_word = (
+                original_words[0] if original_words is not None else tokens[0].text
+            )
+            corrected_word = tokens[0].text
             debug[0].original = original_word
             debug[0].corrected = corrected_word
             if not self._is_proper_name(tokens[0]):
