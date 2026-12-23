@@ -2,7 +2,7 @@
 
 import argparse
 
-from converter import EnglishConverter
+from converter import EnglishConverter, EnglishDecoder
 
 
 def main() -> None:
@@ -23,13 +23,22 @@ def main() -> None:
         action="store_true",
         help="Display token analysis details for each input.",
     )
+    parser.add_argument(
+        "--decode",
+        action="store_true",
+        help="Decode lemma-and-tag text back to inflected English.",
+    )
     args = parser.parse_args()
 
     converter = EnglishConverter(
         spellcheck=args.spellcheck,
         max_edit_distance=args.max_edit_distance,
     )
-    print("Enter words or sentences (type 'quit' or 'exit' to stop).")
+    decoder = EnglishDecoder()
+    mode = "decode" if args.decode else "convert"
+    print(
+        f"Enter words or sentences ({mode} mode; type 'quit' or 'exit' to stop)."
+    )
     while True:
         try:
             text = input("> ")
@@ -39,7 +48,15 @@ def main() -> None:
         if text.strip().lower() in {"quit", "exit"}:
             break
 
-        output, details = converter.convert_with_debug(text)
+        if args.decode:
+            try:
+                output = decoder.decode(text)
+            except ValueError as error:
+                print(f"Error: {error}")
+                continue
+            details = []
+        else:
+            output, details = converter.convert_with_debug(text)
         print(output)
         if args.debug:
             for item in details:

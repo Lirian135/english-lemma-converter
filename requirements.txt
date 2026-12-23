@@ -1,3 +1,5 @@
 spacy>=3.7
 lemminflect>=0.2.3
 symspellpy>=6.7
+datasets>=4.0,<5.0
+huggingface-hub>=0.34,<1.0

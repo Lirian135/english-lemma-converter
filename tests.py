@@ -2,7 +2,7 @@
 
 import unittest
 
-from converter import EnglishConverter
+from converter import EnglishConverter, EnglishDecoder
 
 
 class ConverterTests(unittest.TestCase):
@@ -42,6 +42,29 @@ class ConverterTests(unittest.TestCase):
         self.assertEqual(self.converter.convert("bunny"), "bunny")
         self.assertEqual(self.converter.convert("Alice"), "Alice")
 
+    def test_pronouns_keep_their_original_form(self) -> None:
+        self.assertEqual(self.converter.convert("me"), "me")
+        self.assertEqual(
+            self.converter.convert("She shared it with me."),
+            "She share <PAST> it with me.",
+        )
+
+    def test_sentences_round_trip_when_inflections_are_reversible(self) -> None:
+        decoder = EnglishDecoder()
+        examples = (
+            "The cars were louder.",
+            "The girl came back.",
+            "Thanks, she loved pajamas.",
+            "The clothes were new.",
+            "She shared it with me.",
+            "A dangerous-looking bee was scary.",
+            "Once upon a time there was a little car named Beep.",
+        )
+        for sentence in examples:
+            with self.subTest(sentence=sentence):
+                encoded = self.converter.convert(sentence)
+                self.assertEqual(decoder.decode(encoded), sentence)
+
     def test_capitalization_and_debug_output(self) -> None:
         output, debug = self.converter.convert_with_debug("Bunnies!")
         self.assertEqual(output, "Bunny <PL>!")
@@ -70,6 +93,57 @@ class ConverterTests(unittest.TestCase):
 
     def test_empty_input(self) -> None:
         self.assertEqual(self.converter.convert(""), "")
+
+
+class DecoderTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.decoder = EnglishDecoder()
+
+    def test_individual_words(self) -> None:
+        examples = {
+            "bunny <PL>": "bunnies",
+            "child <PL>": "children",
+            "mouse <PL>": "mice",
+            "run <ING>": "running",
+            "run <PAST>": "ran",
+            "eat <PP>": "eaten",
+            "play <3SG>": "plays",
+            "big <COMP>": "bigger",
+            "happy <SUP>": "happiest",
+        }
+        for encoded, expected in examples.items():
+            with self.subTest(encoded=encoded):
+                self.assertEqual(self.decoder.decode(encoded), expected)
+
+    def test_sentence_and_capitalization(self) -> None:
+        self.assertEqual(
+            self.decoder.decode(
+                "The little bunny <PL> eat <PAST> carrot <PL> "
+                "and jump <PAST> over fence <PL>."
+            ),
+            "The little bunnies ate carrots and jumped over fences.",
+        )
+        self.assertEqual(self.decoder.decode("Bunny <PL>"), "Bunnies")
+        self.assertEqual(
+            self.decoder.decode("A girl name <PP> Lily."),
+            "A girl named Lily.",
+        )
+
+    def test_impossible_lemma_tag_combinations_raise(self) -> None:
+        with self.assertRaisesRegex(ValueError, "bunny.*<PP>"):
+            self.decoder.decode("bunny <PP>")
+        with self.assertRaisesRegex(ValueError, "bunny.*<PAST>"):
+            self.decoder.decode("bunny <PAST>")
+
+    def test_unknown_tags_raise(self) -> None:
+        with self.assertRaisesRegex(ValueError, "Unknown grammatical tag <UNKNOWN>"):
+            self.decoder.decode("word <UNKNOWN>")
+
+    def test_inflected_lemma_requires_base_form(self) -> None:
+        with self.assertRaisesRegex(ValueError, "best.*base form.*<SUP>"):
+            self.decoder.decode("best <SUP>")
+        with self.assertRaisesRegex(ValueError, "bigger.*base form.*<COMP>"):
+            self.decoder.decode("bigger <COMP>")
 
 
 if __name__ == "__main__":

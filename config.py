@@ -38,4 +38,14 @@ TAG_LABELS = {
     "SUP": "<SUP>",
 }
 
+TAG_INFLECTIONS = {
+    "PL": ("NNS",),
+    "PAST": ("VBD",),
+    "ING": ("VBG",),
+    "PP": ("VBN",),
+    "3SG": ("VBZ",),
+    "COMP": ("JJR", "RBR"),
+    "SUP": ("JJS", "RBS"),
+}
+
 SPELLCHECK_MAX_EDIT_DISTANCE = 1

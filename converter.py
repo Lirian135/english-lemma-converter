@@ -2,19 +2,72 @@
 
 from dataclasses import dataclass
 from functools import lru_cache
+import re
 from typing import Any
 
 import spacy
-from lemminflect import getInflection, getLemma
+from lemminflect import getAllLemmas, getInflection, getLemma
 from spacy.language import Language
 
-from config import SPACY_MODEL, TAG_LABELS, TAG_MAPPINGS
+from config import SPACY_MODEL, TAG_INFLECTIONS, TAG_LABELS, TAG_MAPPINGS
 from spellchecker import SpellChecker
 
 
 @lru_cache(maxsize=1)
 def _load_nlp() -> Language:
     return spacy.load(SPACY_MODEL)
+
+
+_TAG_UPOS = {
+    "PL": ("NOUN", "PROPN"),
+    "PAST": ("VERB",),
+    "ING": ("VERB",),
+    "PP": ("VERB",),
+    "3SG": ("VERB",),
+    "COMP": ("ADJ", "ADV"),
+    "SUP": ("ADJ", "ADV"),
+}
+
+
+def _is_valid_base(lemma: str, tag: str) -> bool:
+    for upos in _TAG_UPOS[tag]:
+        candidates = getAllLemmas(lemma.lower(), upos=upos).get(upos, ())
+        if lemma.lower() in {candidate.lower() for candidate in candidates}:
+            return True
+    return False
+
+
+def _preserve_case(original: str, inflected: str) -> str:
+    if original.isupper():
+        return inflected.upper()
+    if original[:1].isupper():
+        return inflected.capitalize()
+    return inflected
+
+
+def _apply_tags(lemma: str, tags: list[str]) -> str | None:
+    inflected = lemma
+    for tag in tags:
+        for fine_tag in TAG_INFLECTIONS[tag]:
+            forms = getInflection(inflected, fine_tag)
+            if forms:
+                inflected = forms[0]
+                break
+        else:
+            return None
+    return inflected
+
+
+def _round_trips(lemma: str, tags: list[str], word: str) -> bool:
+    if not tags:
+        return lemma.lower() == word.lower()
+    if not all(_is_valid_base(lemma, tag) for tag in tags):
+        return False
+    inflected = _apply_tags(lemma, tags)
+    if inflected is None:
+        return False
+    displayed_lemma = _preserve_case(word, lemma)
+    return _preserve_case(displayed_lemma, inflected) == word
 
 
 @dataclass
@@ -41,11 +94,7 @@ class EnglishConverter:
 
     @staticmethod
     def _preserve_case(original: str, lemma: str) -> str:
-        if original.isupper():
-            return lemma.upper()
-        if original[:1].isupper():
-            return lemma.capitalize()
-        return lemma
+        return _preserve_case(original, lemma)
 
     @staticmethod
     def _tags_for(token: Any) -> list[str]:
@@ -89,27 +138,63 @@ class EnglishConverter:
     def _is_proper_name(self, token: Any) -> bool:
         return token.pos_ == "PROPN" or bool(token.ent_type_)
 
+    def _lemma_and_tags(self, token: Any, word: str) -> tuple[str, list[str]]:
+        tags = self._tags_for(token)
+        lemma = self._lemma(token, word)
+        if _round_trips(lemma, tags, word):
+            return lemma, tags
+
+        candidates = [lemma]
+        for tag in tags:
+            for upos in _TAG_UPOS[tag]:
+                candidates.extend(
+                    getAllLemmas(word.lower(), upos=upos).get(upos, ())
+                )
+        for candidate in dict.fromkeys(candidates):
+            if _round_trips(candidate, tags, word):
+                return candidate, tags
+        return word, []
+
     def _convert_doc(
         self, doc: Any, original_words: list[str] | None = None
     ) -> tuple[str, list[WordDebug]]:
         pieces: list[str] = []
         debug: list[WordDebug] = []
         word_index = 0
-        for token in doc:
+        tokens = list(doc)
+        hyphenated_tokens: set[int] = set()
+        for token_index, token in enumerate(tokens):
+            if token.text in {"-", "\u2013", "\u2014"}:
+                hyphenated_tokens.add(token_index)
+                if token_index > 0 and not tokens[token_index - 1].whitespace_:
+                    hyphenated_tokens.add(token_index - 1)
+                if not token.whitespace_ and token_index + 1 < len(tokens):
+                    hyphenated_tokens.add(token_index + 1)
+            elif any(separator in token.text for separator in ("-", "\u2013", "\u2014")):
+                hyphenated_tokens.add(token_index)
+
+        for token_index, token in enumerate(tokens):
             original = token.text
             corrected = token.text
             if token.is_alpha and original_words is not None:
                 original = original_words[word_index]
             if token.is_alpha:
                 word_index += 1
-            if not token.is_alpha or self._is_proper_name(token):
+            if token_index in hyphenated_tokens or (
+                not token.is_alpha
+                or token.pos_ in {"PRON", "PROPN"}
+                or self._is_proper_name(token)
+            ):
                 rendered = original
                 lemma = original
                 tags: list[str] = []
             else:
-                token_lemma = self._lemma(token, corrected)
-                lemma = self._preserve_case(corrected, token_lemma)
-                tags = self._tags_for(token)
+                lemma, tags = self._lemma_and_tags(token, corrected)
+                lemma = (
+                    self._preserve_case(corrected, lemma)
+                    if tags
+                    else corrected
+                )
                 rendered = self._formatted(lemma, tags)
 
             pieces.append(rendered + token.whitespace_)
@@ -165,6 +250,8 @@ class EnglishConverter:
                     break
 
         display_lemma = self._preserve_case(word, lemma)
+        if not _round_trips(lemma, tags, word):
+            return word, [], word
         primary = self._formatted(display_lemma, tags)
         interpretations = [primary]
 
@@ -221,7 +308,7 @@ class EnglishConverter:
             corrected_word = tokens[0].text
             debug[0].original = original_word
             debug[0].corrected = corrected_word
-            if not self._is_proper_name(tokens[0]):
+            if not self._is_proper_name(tokens[0]) and tokens[0].pos_ != "PRON":
                 lemma, tags, converted = self._single_word_analysis(
                     corrected_word, tokens[0]
                 )
@@ -233,3 +320,40 @@ class EnglishConverter:
     def convert(self, text: str) -> str:
         converted, _ = self.convert_with_debug(text)
         return converted
+
+
+class EnglishDecoder:
+    _TAG_PATTERN = re.compile(
+        r"(?<![A-Za-z])([A-Za-z]+(?:[-'][A-Za-z]+)*)(?P<tags>(?:[ \t]+<[^>\r\n]+>)+)"
+    )
+    @staticmethod
+    def _preserve_case(original: str, inflected: str) -> str:
+        return _preserve_case(original, inflected)
+
+    @classmethod
+    def decode(cls, text: str) -> str:
+        if not isinstance(text, str):
+            raise TypeError("text must be a string")
+        if not text:
+            return ""
+
+        def replace(match: re.Match[str]) -> str:
+            lemma = match.group(1)
+            tag_text = match.group("tags")
+            tags = re.findall(r"<([^<>]+)>", tag_text)
+            for tag in tags:
+                if tag not in TAG_INFLECTIONS:
+                    raise ValueError(f"Unknown grammatical tag <{tag}>")
+
+            for tag in tags:
+                if not _is_valid_base(lemma, tag):
+                    raise ValueError(
+                        f"Lemma '{lemma}' is not a valid base form for <{tag}>"
+                    )
+
+            inflected = _apply_tags(lemma, tags)
+            if inflected is None:
+                return match.group(0)
+            return cls._preserve_case(lemma, inflected)
+
+        return cls._TAG_PATTERN.sub(replace, text)
