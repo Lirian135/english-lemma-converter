@@ -1,12 +1,38 @@
-"""Interactive terminal for English lemma conversion."""
+"""Interactive English lemma conversion and TinyStories generation."""
 
 import argparse
 
 from converter import EnglishConverter, EnglishDecoder
 
 
+def generate_stories(args: argparse.Namespace) -> int:
+    from tinystories_data import load_tokenizer
+    from train_tinystories import generate_samples, run_path, select_device
+
+    run = run_path(args.run)
+    report = generate_samples(
+        run, load_tokenizer(), select_device(args.device), args.prompt,
+        count=1, new_tokens=args.new_tokens,
+    )
+    status = 0
+    for index, story in enumerate(report["samples"]):
+        if index:
+            print()
+        if args.debug:
+            print(f"Model prompt: {story['model_prompt']}")
+            print(f"Raw output: {story['text']}")
+        if story.get("decode_error"):
+            print(f"Decoder error: {story['decode_error']}")
+            if not args.debug:
+                print(f"Raw output: {story['text']}")
+            status = 1
+        else:
+            print(story.get("decoded", story["text"]))
+    return status
+
+
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Convert English words to lemmas.")
+    parser = argparse.ArgumentParser(description="Convert English text or generate a TinyStories continuation.")
     parser.add_argument(
         "--spellcheck",
         action="store_true",
@@ -21,14 +47,32 @@ def main() -> None:
     parser.add_argument(
         "--debug",
         action="store_true",
-        help="Display token analysis details for each input.",
+        help="Display token analysis or show the model prompt and raw generated text.",
     )
-    parser.add_argument(
+    mode_args = parser.add_mutually_exclusive_group()
+    mode_args.add_argument(
         "--decode",
         action="store_true",
         help="Decode lemma-and-tag text back to inflected English.",
     )
+    mode_args.add_argument(
+        "--prompt", action="append",
+        help="Generate from a plain-English prompt. Repeat for multiple prompts.",
+    )
+    parser.add_argument("--run", default="tagged-seed42", help="Checkpoint run for --prompt (default: tagged-seed42).")
+    parser.add_argument("--new-tokens", type=int, default=160, help="Maximum continuation length for --prompt (default: 160).")
+    parser.add_argument("--device", choices=("cuda", "cpu"), default="cuda", help="Device for --prompt (default: cuda).")
     args = parser.parse_args()
+    if args.prompt is not None:
+        if args.new_tokens < 1:
+            parser.error("--new-tokens must be positive")
+        try:
+            status = generate_stories(args)
+        except (ImportError, OSError, ValueError) as error:
+            parser.exit(1, f"Error: {error}\n")
+        if status:
+            parser.exit(status)
+        return
 
     converter = EnglishConverter(
         spellcheck=args.spellcheck,
